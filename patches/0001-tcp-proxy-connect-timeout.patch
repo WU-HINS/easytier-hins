@@ -1,0 +1,16 @@
+--- a/easytier-core/src/gateway/proxy/tcp_proxy_service.rs
++++ b/easytier-core/src/gateway/proxy/tcp_proxy_service.rs
+@@ -418,7 +418,11 @@
+         };
+         service.runtime.record_tcp_proxy_connect(ctx, socket_dst);
+ 
+-        let Ok(dst_stream) = service.connector.connect(ctx.src, socket_dst).await else {
++        // hins: 目的端不可达时 connect 会永久挂起，且持有已 accept 的源 socket
++        // 不读不关 -> 零窗口 ACK 风暴。加超时后最坏 10s 释放。
++        let Ok(Ok(dst_stream)) =
++            timeout(Duration::from_secs(10), service.connector.connect(ctx.src, socket_dst)).await
++        else {
+             tracing::error!("connect to dst failed: {:?}", entry);
+             entry.set_state(TcpNatEntryState::Closed);
+             service.engine.remove_entry(entry.id());
+             return;
