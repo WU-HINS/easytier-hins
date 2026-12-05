@@ -107,10 +107,10 @@ jobs:
           # gcc 的 collect2 会报 "cannot find 'ld'"。有 mold 就用，没有就覆盖 rustflags。
           if command -v mold >/dev/null 2>&1; then
             echo ">> 使用 mold"
-            cargo build --release --locked -p easytier-core
+            cargo build --release --locked -p easytier --bin easytier-core
           else
             echo ">> mold 不可用，覆盖 rustflags 走 bfd"
-            cargo build --release --locked -p easytier-core \
+            cargo build --release --locked -p easytier --bin easytier-core \
               --config 'target.x86_64-unknown-linux-gnu.rustflags=[]'
           fi
 
