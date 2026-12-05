@@ -50,6 +50,15 @@ jobs:
           echo "--- applied diff ---"
           git --no-pager diff --stat
 
+      - name: Install system build deps
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            build-essential binutils pkg-config libssl-dev protobuf-compiler
+          which ld || (echo "!! ld still missing" >&2; exit 1)
+
       - name: Install pinned toolchain
         shell: bash
         working-directory: src
