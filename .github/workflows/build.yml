@@ -85,6 +85,10 @@ jobs:
             [ -n "$BFD" ] && sudo ln -sf "$BFD" /usr/bin/ld
           fi
           command -v ld && ld --version | head -1
+          echo "--- linker probe ---"
+          echo "prog-name: $(cc -print-prog-name=ld)"
+          echo 'int main(void){return 0;}' > /tmp/t.c
+          if cc /tmp/t.c -o /tmp/t 2>/tmp/cc.err; then echo "CC_OK"; else echo "CC_BROKEN"; cat /tmp/cc.err | head -5; fi
           export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
           cargo build --release --locked -p easytier-core
 
