@@ -56,7 +56,8 @@ jobs:
           set -euo pipefail
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends \
-            build-essential binutils pkg-config libssl-dev protobuf-compiler
+            build-essential binutils pkg-config libssl-dev protobuf-compiler mold || true
+          command -v mold || echo ">> mold 不可用，构建时将覆盖 rustflags"
           which ld || (echo "!! ld still missing" >&2; exit 1)
 
       - name: Install pinned toolchain
@@ -90,7 +91,16 @@ jobs:
           echo 'int main(void){return 0;}' > /tmp/t.c
           if cc /tmp/t.c -o /tmp/t 2>/tmp/cc.err; then echo "CC_OK"; else echo "CC_BROKEN"; cat /tmp/cc.err | head -5; fi
           export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
-          cargo build --release --locked -p easytier-core
+          # 上游 .cargo/config.toml 硬编码 link-arg=-fuse-ld=mold；mold 缺失时
+          # gcc 的 collect2 会报 "cannot find 'ld'"。有 mold 就用，没有就覆盖 rustflags。
+          if command -v mold >/dev/null 2>&1; then
+            echo ">> 使用 mold"
+            cargo build --release --locked -p easytier-core
+          else
+            echo ">> mold 不可用，覆盖 rustflags 走 bfd"
+            cargo build --release --locked -p easytier-core \
+              --config 'target.x86_64-unknown-linux-gnu.rustflags=[]'
+          fi
 
       - name: Package
         shell: bash
