@@ -56,7 +56,7 @@ jobs:
           set -euo pipefail
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends \
-            build-essential binutils pkg-config libssl-dev mold || true
+            build-essential binutils pkg-config libssl-dev mold musl-tools || true
           # 不装 protobuf-compiler：上游 CI 也没有，prost/protoc 由 crate 自带；
           # 系统 protoc 会遮蔽 vendored 版本并导致 common.proto 解析错乱
           command -v mold || echo ">> mold 不可用，构建时将覆盖 rustflags"
@@ -78,6 +78,7 @@ jobs:
         run: |
           set -euo pipefail
           rustup toolchain install --profile minimal
+          rustup target add x86_64-unknown-linux-musl
           rustup show active-toolchain
           rustc -V
 
@@ -111,8 +112,19 @@ jobs:
           else
             echo ">> mold 不可用，覆盖 rustflags 走 bfd"
             cargo build --release --locked -p easytier --bin easytier-core \
-              --config 'target.x86_64-unknown-linux-gnu.rustflags=[]'
+              --target x86_64-unknown-linux-musl
           fi
+
+      - name: Verify static
+        shell: bash
+        run: |
+          set -euo pipefail
+          BIN=src/target/x86_64-unknown-linux-musl/release/easytier-core
+          file "$BIN"
+          if file "$BIN" | grep -q "dynamically linked"; then
+            echo "!! 产物是动态链接，不能进 Alpine 容器" >&2; exit 1
+          fi
+          echo "STATIC_OK"
 
       - name: Package
         shell: bash
@@ -120,7 +132,7 @@ jobs:
           set -euo pipefail
           mkdir -p dist
           ART="easytier-core-${{ env.BASE_REF }}-hins-${{ env.BASE_COMMIT }}"
-          cp src/target/release/easytier-core "dist/$ART"
+          cp src/target/x86_64-unknown-linux-musl/release/easytier-core "dist/$ART"
           strip "dist/$ART" || true
           sha256sum "dist/$ART" | tee "dist/$ART.sha256"
           ls -la dist
