@@ -1,0 +1,97 @@
+name: build
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'patches/*.patch'
+      - '.github/workflows/build.yml'
+
+env:
+  CARGO_TERM_COLOR: always
+  UPSTREAM: EasyTier/EasyTier
+  BASE_REF: v2.7.1
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 120
+    steps:
+      - name: Checkout overlay repo
+        uses: actions/checkout@v4
+        with:
+          path: overlay
+
+      - name: Checkout upstream base
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.UPSTREAM }}
+          ref: v2.7.1
+          path: src
+
+      - name: Apply patches
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          cd src
+          BASE_COMMIT="$(git rev-parse --short HEAD)"
+          echo "BASE_COMMIT=$BASE_COMMIT" >> "$GITHUB_ENV"
+          echo "base: ${{ env.BASE_REF }} @ $BASE_COMMIT"
+          PATCHES=(../overlay/patches/*.patch)
+          if [ ${#PATCHES[@]} -eq 0 ]; then
+            echo "!! patches/ 为空 —— 没有补丁就不出二进制" >&2; exit 1
+          fi
+          for p in "${PATCHES[@]}"; do
+            echo ">> apply $(basename "$p")"
+            git apply --check "$p"
+            git apply "$p"
+          done
+          echo "--- applied diff ---"
+          git --no-pager diff --stat
+
+      - name: Install pinned toolchain
+        shell: bash
+        working-directory: src
+        run: |
+          set -euo pipefail
+          rustup toolchain install --profile minimal
+          rustup show active-toolchain
+          rustc -V
+
+      - name: Build easytier-core
+        shell: bash
+        working-directory: src
+        run: |
+          set -euo pipefail
+          export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+          cargo build --release --locked -p easytier-core
+
+      - name: Package
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          ART="easytier-core-${{ env.BASE_REF }}-hins-${{ env.BASE_COMMIT }}"
+          cp src/target/release/easytier-core "dist/$ART"
+          strip "dist/$ART" || true
+          sha256sum "dist/$ART" | tee "dist/$ART.sha256"
+          ls -la dist
+          cat > "dist/$ART.meta.json" <<EOF
+          {
+            "base_version": "${{ env.BASE_REF }}",
+            "base_commit": "${{ env.BASE_COMMIT }}",
+            "toolchain": "$(rustc -V)",
+            "target": "$(rustc -vV | awk '/host:/{print $2}')",
+            "source_date_epoch": $(git -C src log -1 --format=%ct),
+            "patches": [$(cd overlay/patches && ls *.patch | sed 's/.*/"&"/' | paste -sd,)]
+          }
+          EOF
+          cat "dist/$ART.meta.json"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: easytier-core-hins
+          path: dist/
+          retention-days: 30
