@@ -21,7 +21,7 @@ EasyTier `v2.7.1` 的**打补丁构建仓库**，以及对应的诊断工具与�
 | 项 | 状态 |
 |---|---|
 | 补丁 0001（connect 超时） | ❌ **已撤销**，前提错误：`tcp_socket_connector.rs` 内部本就有 `timeout(10s)` |
-| 补丁 0002（零进展检测器） | 📝 规格已定，待实现与编译验证（[docs/SPEC-0002-diagnostic.md](docs/SPEC-0002-diagnostic.md)） |
+| 补丁 0002（pingpong 超时） | ❌ **前提被证伪，已否决**（[docs/VERDICT.md](docs/VERDICT.md)） |
 | 二进制产物 | ⬜ 无。**没有通过审核的补丁，就不出二进制** |
 | 上游 issue / 评论 | 📝 草稿见 `upstream/` |
 
