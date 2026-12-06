@@ -116,8 +116,14 @@ jobs:
           BIN=src/target/x86_64-unknown-linux-musl/release/easytier-core
           test -f "$BIN" || { echo "!! 产物不存在: $BIN" >&2; exit 1; }
           file "$BIN"
-          file "$BIN" | grep -q "statically linked" || {
-            echo "!! 产物不是静态链接，不能进 Alpine 容器" >&2; exit 1; }
+          OUT="$(file "$BIN")"
+          echo "$OUT"
+          # 可接受：statically linked（非 PIE）或 static-pie linked（无解释器）
+          # 拒绝：任何带 interpreter 的动态链接产物
+          if echo "$OUT" | grep -q "interpreter"; then
+            echo "!! 产物带 interpreter，不能进 Alpine 容器" >&2; exit 1; fi
+          echo "$OUT" | grep -qE "statically linked|static-pie linked" || {
+            echo "!! 产物既非 static 也非 static-pie" >&2; exit 1; }
           echo "STATIC_OK"
 
       - name: Package

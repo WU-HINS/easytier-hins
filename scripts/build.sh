@@ -34,10 +34,14 @@ rustup show active-toolchain
 rustc -V
 
 export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
-cargo build --release --locked -p easytier-core
+cargo build --release --locked -p easytier --bin easytier-core \
+    --target x86_64-unknown-linux-musl
 
 ART="$OUT/easytier-core-${VERSION}-hins-${BASE_COMMIT}"
-cp target/release/easytier-core "$ART"
+BIN="target/x86_64-unknown-linux-musl/release/easytier-core"
+  file "$BIN"
+  file "$BIN" | grep -q "interpreter" && { echo "!! 动态链接，拒绝" >&2; exit 1; }
+  cp "$BIN" "$ART"
 strip "$ART" 2>/dev/null || true
 sha256sum "$ART" | tee "$ART.sha256"
 
