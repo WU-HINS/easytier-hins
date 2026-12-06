@@ -1,13 +1,13 @@
 --- a/easytier-core/src/peers/conn/peer_conn_ping.rs
 +++ b/easytier-core/src/peers/conn/peer_conn_ping.rs
-@@ -292,13 +292,20 @@
+@@ -292,9 +292,25 @@
                  .then(|| self.liveness.start_probe())
                  .flatten();
              let mut receiver = self.ctrl_sender.subscribe();
 -            let ret = self
 -                .do_pingpong_once(&mut receiver, req_seq, liveness_token)
 -                .await;
-+            // do_pingpong_once 内部的 2s timeout 只覆盖"等 pong"，
++            // do_pingpong_once 内部那个 2s timeout 只覆盖"等 pong"，
 +            // 不覆盖第 197 行的 sink.send().await；该 sink 是容量 32 的
 +            // 有界 channel，接收端停摆时 send 永久阻塞，于是 pingpong 任务
 +            // 卡死、loss_counter 永不递增、连接永不关闭，面板上的 loss 停在
@@ -27,3 +27,5 @@
 +                }
 +            };
              req_seq = req_seq.wrapping_add(1);
+ 
+             if let Ok(response) = &ret {
