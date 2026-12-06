@@ -11,6 +11,7 @@ env:
   CARGO_TERM_COLOR: always
   UPSTREAM: EasyTier/EasyTier
   BASE_REF: v2.7.1
+  TARGET: x86_64-unknown-linux-musl
 
 jobs:
   build:
@@ -109,6 +110,17 @@ jobs:
           cargo build --release --locked -p easytier --bin easytier-core \
             --target x86_64-unknown-linux-musl
 
+      - name: Unit tests (peers::conn)
+        shell: bash
+        working-directory: src
+        run: |
+          set -euo pipefail
+          # 门 5：证明改动没有破坏既有的 ping/liveness 行为。
+          # 阻塞前提（channel 满则 send 挂起）由上游自带用例覆盖：
+          #   tunnel::mpsc::tests::sender_falls_back_to_waiting_when_channel_is_full
+          cargo test -p easytier-core --lib peers::conn:: -- --test-threads=4
+          cargo test -p easytier-core --lib tunnel::mpsc:: -- --test-threads=4
+
       - name: Verify static
         shell: bash
         run: |
@@ -141,9 +153,11 @@ jobs:
             "base_version": "${{ env.BASE_REF }}",
             "base_commit": "${{ env.BASE_COMMIT }}",
             "toolchain": "$(rustc -V)",
-            "target": "$(rustc -vV | awk '/host:/{print $2}')",
+            "target": "${{ env.TARGET }}",
             "source_date_epoch": $(git -C src log -1 --format=%ct),
-            "patches": [$(cd overlay/patches && ls *.patch | sed 's/.*/"&"/' | paste -sd,)]
+            "patches": [$(cd overlay/patches && ls *.patch | sed 's/.*/"&"/' | paste -sd,)],
+            "bytes": $(stat -c%s "dist/$ART"),
+            "sha256": "$(sha256sum "dist/$ART" | cut -d' ' -f1)"
           }
           EOF
           cat "dist/$ART.meta.json"
