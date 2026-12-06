@@ -33,6 +33,38 @@
 | 与容器内文件 | **逐字节一致**（已比对） |
 | 类型 | `statically linked`，7,479,144 bytes |
 
+## 产物 B · run 47651209510（含单测 + 修正后的 meta）
+
+| 项 | 值 |
+|---|---|
+| 基线 | `v2.7.1` @ `0d9c52b` |
+| 目标 | `x86_64-unknown-linux-musl` |
+| 大小 | 26,518,448 bytes |
+| sha256 | `68a0a006b9b0d929fa4f7eea1a9decbb2281984721dcc1938ce865042d6dd593` |
+
+**与产物 A 的 sha256 完全相同 —— 两次独立 CI 构建产出字节一致的二进制。**
+（同一 commit、同一工具链、`SOURCE_DATE_EPOCH` 固定，可复现。）
+
+## 单测结果（门 5）
+
+| 范围 | 结果 |
+|---|---|
+| `peers::conn` | 79 个用例：**78 passed, 0 failed, 1 ignored**（12.49s） |
+| `tunnel::mpsc` | 4 个用例：**4 passed**，含 `sender_falls_back_to_waiting_when_channel_is_full ... ok` |
+
+后者就是 0002 要修的那个阻塞前提的直接证据：channel 满则 `send` 挂起。
+
+## 容器内可执行性
+
+用**生产镜像本身**验证，而不是只看 `file`：
+
+```
+生产镜像 + 新二进制 → easytier-core 2.7.1-0d9c52b1~-20261115
+生产镜像 + 原二进制 → easytier-core 2.7.1-0d9c52b1-20261115
+```
+
+两者都能在 `ghcr.io/easytier/easytier:v2.7.1` 里启动，仅版本串多了 `~`（tag 检出后打补丁的 dirty 标记，符合预期）。
+
 ## 已知偏差（未解释，不阻塞但需记录）
 
 | 项 | 上游镜像 | 本产物 |
