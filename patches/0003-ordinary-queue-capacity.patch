@@ -1,0 +1,25 @@
+--- a/easytier-core/src/tunnel/mpsc.rs
++++ b/easytier-core/src/tunnel/mpsc.rs
+@@ -19,6 +19,9 @@
+     })
+ }
+ 
++/// Ordinary (data) queue depth for a tunnel. Heartbeat keeps its own small queue.
++pub(crate) const ORDINARY_QUEUE_CAPACITY: usize = 1024;
++
+ #[derive(Clone)]
+ pub struct MpscTunnelSender {
+     sender: Sender<ZCPacket>,
+@@ -68,7 +71,11 @@
+ 
+ impl MpscTunnelReceiver {
+     pub(crate) fn channel(connection: bool) -> (MpscTunnelSender, Self) {
+-        let (sender, receiver) = channel(32);
++        // 32 entries 只能吸收约 26 ms 的突发（按 1.6 MB/s、1352B 包估算），
++        // 实际流量下队列长期打满，proxy 路径 try_send 每次溢出都静默丢包，
++        // 且 BufferFull 被排除在 notify_close 之外，永远不重建。
++        // 提高深度让瞬时拥塞被吸收，而不是立刻转成丢包。
++        let (sender, receiver) = channel(ORDINARY_QUEUE_CAPACITY);
+         let (heartbeat_tx, heartbeat_rx) = if connection {
+             let (tx, rx) = channel(8);
+             (Some(tx), Some(rx))
