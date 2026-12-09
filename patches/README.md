@@ -2,7 +2,16 @@
 
 | 文件 | 状态 | 说明 |
 |---|---|---|
-| `0001-tcp-proxy-connect-timeout.patch` | ❌ **已撤销** | 给 `tcp_proxy_service.rs:421` 的 `connector.connect` 加外层 10s 超时。**前提错误**：`tcp_socket_connector.rs` 内部本就有 `timeout(10s)`；外层会与内层撞车，并砍掉 KCP/QUIC 5 路 hedge 最坏 ~10.8s 的合法窗口。保留仅为记录。 |
-| `0002-pingpong-send-timeout.patch` | 🔍 **待编译验证** | 给 `pingpong()` 的 `do_pingpong_once` 整链加 5s 超时。前提已验证（见 [../docs/VERIFICATION-0002.md](../docs/VERIFICATION-0002.md)）：`sink.send` 走容量 32 的有界 channel，满则永久阻塞，导致 loss_counter 永不递增、连接永不关闭、面板停在 `0.0%`。 |
+| `rejected/0001-tcp-proxy-connect-timeout.patch` | ❌ 撤销 | `connector.connect` 内部本就有 `timeout(10s)`，前提错误 |
+| `rejected/0002-pingpong-send-timeout.patch` | ❌ 否决 | debug 构建实测超时零触发，前提不可复现（见 ../docs/VERDICT.md） |
+| `0003-ordinary-queue-capacity.patch` | ✅ 采用（治本） | ordinary 队列 32 → 1024。依据：现场 `BufferFull` 359 条/30min、`syn nat entry expired` 61 条/30min、所有 socket `Send-Q=0`；32 条深仅吸收约 26 ms 突发 |
+| `0004-close-on-sustained-bufferfull.patch` | ✅ 采用（治标） | 连续 500 次 `BufferFull` 触发 `notify_close()`，让连接重建。依据：`BufferFull` 被显式排除在关闭条件外，队列长期满时永不自愈 |
+
+## 两个补丁的分工
+
+- **0003**：把瞬时拥塞吸收掉，让 `BufferFull` 变得罕见
+- **0004**：万一还是持续溢出，保证连接会重建，而不是“面板全绿、数据面死九小时”
+
+单独上 0003 可能只是把 26 ms 拉到 830 ms；两个一起上才是完整闭环。
 
 **没有通过审核的补丁，本仓库不产出二进制。**

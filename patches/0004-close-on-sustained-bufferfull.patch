@@ -1,0 +1,47 @@
+--- a/easytier-core/src/peers/conn/peer_conn.rs
++++ b/easytier-core/src/peers/conn/peer_conn.rs
+@@ -307,6 +307,7 @@
+     pub(super) fast_ping: Arc<AtomicBool>,
+     throughput: Arc<Throughput>,
+     loss_rate_stats: Arc<AtomicU32>,
++    buf_full_streak: AtomicU32,
+     liveness: PeerConnLiveness,
+     fec: Option<Arc<PeerConnFec>>,
+ 
+@@ -419,6 +420,7 @@
+             fast_ping: Arc::new(AtomicBool::new(false)),
+             throughput,
+             loss_rate_stats: Arc::new(AtomicU32::new(0)),
++            buf_full_streak: AtomicU32::new(0),
+             liveness,
+             fec,
+ 
+@@ -1485,11 +1487,27 @@
+             result
+         };
+         if let Err(error) = result {
+-            if !matches!(error, TunnelError::BufferFull) {
++            if matches!(error, TunnelError::BufferFull) {
++                // BufferFull 被排除在 notify_close 之外，队列长期溢出时连接不会
++                // 自愈，proxy 侧会永久丢包（现象：peer 面板全绿、数据面全黑）。
++                // 连续溢出超过阈值即主动关闭连接，交给上层重连。
++                const BUF_FULL_STREAK_LIMIT: u32 = 500;
++                let streak = self.buf_full_streak.fetch_add(1, Ordering::Relaxed) + 1;
++                if streak >= BUF_FULL_STREAK_LIMIT {
++                    self.buf_full_streak.store(0, Ordering::Relaxed);
++                    tracing::warn!(
++                        conn_id = ?self.conn_id,
++                        streak,
++                        "ordinary queue overflow persisted, closing peer conn"
++                    );
++                    self.close_event_notifier.notify_close();
++                }
++            } else {
+                 self.close_event_notifier.notify_close();
+             }
+             return Err(error.into());
+         }
++        self.buf_full_streak.store(0, Ordering::Relaxed);
+         Ok(())
+     }
+ 

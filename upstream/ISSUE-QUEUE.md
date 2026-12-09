@@ -1,3 +1,7 @@
+**TL;DR** — With `RUST_LOG` enabled on a busy central node, the data plane was found dead while `easytier-cli peer` still reported all peers healthy (`loss 0.0%`). The cause chain is: the per-connection *ordinary* queue is only **32 entries deep**, overflow goes through `try_send` and **drops the packet silently**, and `BufferFull` is explicitly excluded from `notify_close`, so the connection is **never rebuilt**. Heartbeat has its own 8-entry queue and keeps working, which is why the peer table stays green. Two proposals at the end (A: deeper queue, B: rebuild on sustained BufferFull).
+
+---
+
 # 数据面静默停摆：ordinary 队列仅 32 深度、溢出即丢包、且永远不重建连接
 
 v2.7.1，6 节点 UDP/TCP 混连，中心节点 `10.200.0.1`。周期性（约每半个月，近期每天）出现
