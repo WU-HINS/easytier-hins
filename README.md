@@ -25,6 +25,23 @@ EasyTier `v2.7.1` 的**打补丁构建仓库**，以及对应的诊断工具与�
 | 二进制产物 | ⬜ 无。**没有通过审核的补丁，就不出二进制** |
 | 上游 issue / 评论 | 📝 草稿见 `upstream/` |
 
+
+## 安装（编排挂载）
+
+从 [Releases](https://github.com/WU-HINS/easytier-hins/releases) 下载 @@BT@@easytier-core-v2.7.1-hins-0d9c52b@@BT@@，
+放到 compose 同目录，加一行挂载：
+
+@@BT@@@@BT@@yaml
+    volumes:
+      - ./easytier-core-hins:/usr/local/bin/easytier-core:ro
+@@BT@@@@BT@@
+
+@@BT@@docker compose up -d easytier-core@@BT@@
+
+校验：@@BT@@docker exec EasyTier-core easytier-core --version@@BT@@ 应显示 @@BT@@2.7.1-0d9c52b1~@@BT@@（带 @@BT@@~@@BT@@）。
+
+回滚：删掉那行挂载，重新 @@BT@@up -d@@BT@@。
+
 ## 构建
 
 本仓库**不承载生产二进制**。任何二进制都必须走 [docs/REVIEW-CHECKLIST.md](docs/REVIEW-CHECKLIST.md) 的七道门。
