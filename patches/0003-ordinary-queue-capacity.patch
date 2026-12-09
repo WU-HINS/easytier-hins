@@ -44,3 +44,47 @@
              }
              let session = Arc::new(PeerSession::new(
                  2,
+--- a/easytier-core/src/tunnel/mpsc.rs
++++ b/easytier-core/src/tunnel/mpsc.rs
+@@ -397,16 +397,22 @@
+     #[tokio::test]
+     async fn ordinary_batches_remain_fifo_and_control_capacity_is_independent() {
+         let (sender, mut receiver) = MpscTunnelReceiver::channel(true);
+-        for batch in 0u32..32 {
+-            sender
+-                .try_send(ZCPacket::batch(
+-                    (0u32..207)
+-                        .map(|piece| {
+-                            rpc_fragment(&[batch.to_le_bytes(), piece.to_le_bytes()].concat())
+-                        })
+-                        .collect(),
+-                ))
+-                .unwrap();
++        // 队列深度由 ORDINARY_QUEUE_CAPACITY 决定，这里按实际容量填满，不要写死。
++        let mut sent = 0u32;
++        loop {
++            let batch = ZCPacket::batch(
++                (0u32..207)
++                    .map(|piece| {
++                        rpc_fragment(&[sent.to_le_bytes(), piece.to_le_bytes()].concat())
++                    })
++                    .collect(),
++            );
++            match sender.try_send(batch) {
++                Ok(()) => sent += 1,
++                Err(TunnelError::BufferFull) => break,
++                Err(e) => panic!("unexpected send error: {e:?}"),
++            }
++            assert!(sent < 1_000_000, "ordinary queue never became full");
+         }
+         assert!(matches!(
+             sender.try_send(rpc_fragment(b"full")),
+@@ -416,7 +422,7 @@
+         pong.fill_peer_manager_hdr(1, 2, PacketType::Pong as u8);
+         sender.try_send(pong.clone()).unwrap();
+         assert_eq!(receiver.recv().await.unwrap().payload(), b"pong");
+-        for batch in 0u32..32 {
++        for batch in 0..sent {
+             for piece in 0u32..207 {
+                 assert_eq!(
+                     receiver.recv().await.unwrap().payload(),
