@@ -23,3 +23,24 @@
          let (heartbeat_tx, heartbeat_rx) = if connection {
              let (tx, rx) = channel(8);
              (Some(tx), Some(rx))
+--- a/easytier-core/src/peers/conn/peer_conn.rs
++++ b/easytier-core/src/peers/conn/peer_conn.rs
+@@ -1663,8 +1663,16 @@
+             };
+             // Pre-fill without yielding to the writer, then exercise the
+             // connection's admission policy with its ordinary queue full.
+-            for _ in 0..32 {
+-                conn.sink.try_send(packet(PacketType::Data)).unwrap();
++            // 队列深度可配置（见 ORDINARY_QUEUE_CAPACITY），这里按实际容量填满，
++            // 不要写死 32。
++            let mut filled = 0usize;
++            loop {
++                match conn.sink.try_send(packet(PacketType::Data)) {
++                    Ok(()) => filled += 1,
++                    Err(TunnelError::BufferFull) => break,
++                    Err(e) => panic!("unexpected send error: {e:?}"),
++                }
++                assert!(filled < 1_000_000, "ordinary queue never became full");
+             }
+             let session = Arc::new(PeerSession::new(
+                 2,
