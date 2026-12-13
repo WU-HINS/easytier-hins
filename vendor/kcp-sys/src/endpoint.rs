@@ -36,7 +36,9 @@ pub type KcpPacketReceiver = Receiver<KcpPacket>;
 pub const OUTPUT_SHARDS: usize = if cfg!(test) { 1 } else { 16 };
 
 /// 每个分片的输出队列深度。
-const OUTPUT_SHARD_CAPACITY: usize = 256;
+/// 分片后单个热点会话只能用到自己那一片，因此每片必须保持与原先
+/// 单队列（1024）相当的缓冲，否则热点会话的可用深度反而缩小 4 倍。
+const OUTPUT_SHARD_CAPACITY: usize = 1024;
 
 #[derive(Clone)]
 pub struct KcpPacketSenders {
