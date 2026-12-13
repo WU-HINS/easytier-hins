@@ -1,0 +1,11 @@
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -120,3 +120,8 @@
+ inherits = "release"
+ opt-level = "z"
+ strip = "symbols"
++
++
++# 使用仓库内 vendored kcp-sys（输出按 conv 分片）。
++[patch."https://github.com/EasyTier/kcp-sys"]
++kcp-sys = { path = "../overlay/vendor/kcp-sys" }

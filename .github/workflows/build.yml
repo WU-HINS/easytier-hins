@@ -5,6 +5,7 @@ on:
   push:
     paths:
       - 'patches/*.patch'
+      - 'vendor/**'
       - '.github/workflows/build.yml'
 
 env:

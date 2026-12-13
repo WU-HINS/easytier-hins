@@ -1,0 +1,58 @@
+--- a/easytier/src/gateway/kcp_proxy.rs
++++ b/easytier/src/gateway/kcp_proxy.rs
+@@ -3,7 +3,7 @@
+ use anyhow::{Context, anyhow};
+ use bytes::Bytes;
+ use kcp_sys::{
+-    endpoint::{KcpEndpoint, KcpPacketReceiver},
++    endpoint::{KcpEndpoint, KcpPacketReceiver, OUTPUT_SHARDS},
+     ffi_safe::KcpConfig,
+     packet_def::KcpPacket,
+     stream::KcpStream,
+@@ -106,14 +106,17 @@
+         let mut kcp_endpoint = create_kcp_endpoint();
+         kcp_endpoint.run().await;
+ 
+-        let output_receiver = kcp_endpoint.output_receiver().unwrap();
++        // KCP 输出按分片拆分：每个分片一个独立消费任务，避免单会话阻塞全局。
++        let output_receivers = kcp_endpoint.output_receiver().unwrap();
++        debug_assert_eq!(output_receivers.len(), OUTPUT_SHARDS);
+         let mut tasks = JoinSet::new();
+-
+-        tasks.spawn(handle_kcp_output(
+-            output_receiver,
+-            WrappedTransportRole::Source,
+-            datagrams,
+-        ));
++        for output_receiver in output_receivers {
++            tasks.spawn(handle_kcp_output(
++                output_receiver,
++                WrappedTransportRole::Source,
++                datagrams.clone(),
++            ));
++        }
+ 
+         let kcp_endpoint = Arc::new(kcp_endpoint);
+ 
+@@ -149,12 +152,15 @@
+         kcp_endpoint.run().await;
+ 
+         let mut tasks = JoinSet::new();
+-        let output_receiver = kcp_endpoint.output_receiver().unwrap();
+-        tasks.spawn(handle_kcp_output(
+-            output_receiver,
+-            WrappedTransportRole::Destination,
+-            datagrams,
+-        ));
++        let output_receivers = kcp_endpoint.output_receiver().unwrap();
++        debug_assert_eq!(output_receivers.len(), OUTPUT_SHARDS);
++        for output_receiver in output_receivers {
++            tasks.spawn(handle_kcp_output(
++                output_receiver,
++                WrappedTransportRole::Destination,
++                datagrams.clone(),
++            ));
++        }
+         Self {
+             kcp_endpoint: Arc::new(kcp_endpoint),
+             destination_ingress,
