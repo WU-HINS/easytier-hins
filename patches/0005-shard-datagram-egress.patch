@@ -1,0 +1,107 @@
+--- a/easytier-core/src/gateway/proxy/wrapped_transport.rs
++++ b/easytier-core/src/gateway/proxy/wrapped_transport.rs
+@@ -184,6 +184,15 @@
+ 
+ impl WrappedTransportProxyModule {
+     const DATAGRAM_QUEUE_CAPACITY: usize = 1024;
++    /// 每个 egress 分片的队列深度。
++    const DATAGRAM_SHARD_CAPACITY: usize = 512;
++    /// egress 分片数。按 peer_id 取模路由。
++    const DATAGRAM_SHARDS: usize = 16;
++
++    /// 把 peer 映射到固定分片，保证同一对端的包始终有序。
++    pub(crate) fn datagram_shard_index(peer_id: u32) -> usize {
++        (peer_id as usize) % Self::DATAGRAM_SHARDS
++    }
+ 
+     #[allow(clippy::too_many_arguments)]
+     pub(crate) fn new<H>(
+@@ -243,22 +252,49 @@
+         &self,
+         state: &mut WrappedTransportProxyState,
+     ) -> tokio::sync::mpsc::Sender<WrappedTransportDatagram> {
++        // 分片发送：每个分片一个独立任务与独立队列。
++        // 之前所有对端共用一个任务，任一高延迟对端（如 Symmetric NAT）的
++        // send_msg_for_proxy 会把其余对端的包全部堵在身后（队头阻塞）。
++        let mut shards = Vec::with_capacity(Self::DATAGRAM_SHARDS);
++        for _ in 0..Self::DATAGRAM_SHARDS {
++            let (tx, mut rx) = tokio::sync::mpsc::channel::<WrappedTransportDatagram>(
++                Self::DATAGRAM_SHARD_CAPACITY,
++            );
++            let peer_manager = self.peer_manager.clone();
++            state.tasks.spawn(async move {
++                while let Some(datagram) = rx.recv().await {
++                    let peer_id = datagram.peer_id;
++                    let transport = datagram.transport;
++                    let role = datagram.role;
++                    let packet = datagram.into_packet(peer_manager.my_peer_id());
++                    if let Err(error) = peer_manager.send_msg_for_proxy(packet, peer_id).await {
++                        tracing::error!(
++                            ?error,
++                            ?transport,
++                            ?role,
++                            peer_id,
++                            "failed to send wrapped transport packet"
++                        );
++                    }
++                }
++            });
++            shards.push(tx);
++        }
++
++        // 路由任务只做取模与 try_send，不 await 任何网络操作，
++        // 因此任何单个对端都无法让它停摆。
+         let (tx, mut rx) =
+             tokio::sync::mpsc::channel::<WrappedTransportDatagram>(Self::DATAGRAM_QUEUE_CAPACITY);
+-        let peer_manager = self.peer_manager.clone();
+         state.tasks.spawn(async move {
+             while let Some(datagram) = rx.recv().await {
+                 let peer_id = datagram.peer_id;
+-                let transport = datagram.transport;
+-                let role = datagram.role;
+-                let packet = datagram.into_packet(peer_manager.my_peer_id());
+-                if let Err(error) = peer_manager.send_msg_for_proxy(packet, peer_id).await {
+-                    tracing::error!(
++                let shard = Self::datagram_shard_index(peer_id);
++                if let Err(error) = shards[shard].try_send(datagram) {
++                    tracing::warn!(
+                         ?error,
+-                        ?transport,
+-                        ?role,
+                         peer_id,
+-                        "failed to send wrapped transport packet"
++                        shard,
++                        "datagram egress shard full, dropping datagram"
+                     );
+                 }
+             }
+@@ -442,6 +478,29 @@
+ 
+ #[cfg(test)]
+ mod tests {
++
++    #[test]
++    fn datagram_shard_routes_peer_stably_and_spreads() {
++        // 同一 peer 必须始终落到同一分片（保证有序）。
++        for peer_id in [1u32, 682453365, 3731679856, u32::MAX] {
++            let a = WrappedTransportProxyModule::datagram_shard_index(peer_id);
++            let b = WrappedTransportProxyModule::datagram_shard_index(peer_id);
++            assert_eq!(a, b);
++            assert!(a < WrappedTransportProxyModule::DATAGRAM_SHARDS);
++        }
++        // 实际对端集合不应挤在同一分片。
++        let peers = [682453365u32, 3731679856, 262227899, 1328899632, 3502965194];
++        let mut buckets = std::collections::HashSet::new();
++        for p in peers {
++            buckets.insert(WrappedTransportProxyModule::datagram_shard_index(p));
++        }
++        assert!(
++            buckets.len() >= 3,
++            "peers collapsed into {} shard(s): {:?}",
++            buckets.len(),
++            buckets
++        );
++    }
+     use std::sync::{
+         Arc, Mutex,
+         atomic::{AtomicUsize, Ordering},
