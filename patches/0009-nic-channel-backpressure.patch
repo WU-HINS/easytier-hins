@@ -1,0 +1,40 @@
+diff -ruN a/easytier-core/src/gateway/proxy/tcp_proxy_service.rs b/easytier-core/src/gateway/proxy/tcp_proxy_service.rs
+--- a/easytier-core/src/gateway/proxy/tcp_proxy_service.rs	2026-12-21 21:02:17.562248013 +0800
++++ b/easytier-core/src/gateway/proxy/tcp_proxy_service.rs	2026-12-21 21:02:17.562248013 +0800
+@@ -479,10 +479,16 @@
+         } else if let Err(err) = self
+             .peer_manager
+             .get_nic_channel()
+-            .send(crate::host::packet::HostPacket::from_core_packet(packet))
+-            .await
++            .try_send(crate::host::packet::HostPacket::from_core_packet(packet))
+         {
+-            tracing::error!(?err, "send to nic failed");
++            // Never await this bounded ring from the single peer packet
++            // router task: blocking here stalls every peer's packets, while
++            // the per-connection heartbeat keeps the peer table green.
++            // A dropped rewritten SYN is retransmitted by the peer.
++            tracing::warn!(
++                ?err,
++                "nic channel full, dropping rewritten packet instead of blocking"
++            );
+         }
+ 
+         None
+diff -ruN a/easytier-core/src/host/packet.rs b/easytier-core/src/host/packet.rs
+--- a/easytier-core/src/host/packet.rs	2026-12-21 21:02:17.562248013 +0800
++++ b/easytier-core/src/host/packet.rs	2026-12-21 21:02:17.562248013 +0800
+@@ -41,8 +41,12 @@
+     }
+ }
+ 
++// Bounded ring between the core packet pipelines and the host NIC writer.
++// At ~900 pkt/s, 128 slots is ~0.14 s of slack: a brief stall in the host
++// writer turns into a full ring for every producer. Size it so a hiccup is
++// absorbed instead of propagating into the peer packet router.
+ pub(crate) fn host_packet_channel() -> (HostPacketSender, HostPacketReceiver) {
+-    let (sender, receiver) = mpsc::channel(128);
++    let (sender, receiver) = mpsc::channel(4096);
+     (sender, HostPacketReceiver::new(receiver))
+ }
+ 
