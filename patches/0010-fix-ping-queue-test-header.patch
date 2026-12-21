@@ -1,0 +1,22 @@
+diff -ruN a/easytier-core/src/peers/conn/peer_conn_ping.rs b/easytier-core/src/peers/conn/peer_conn_ping.rs
+--- a/easytier-core/src/peers/conn/peer_conn_ping.rs	2026-12-21 22:19:37.054572895 +0800
++++ b/easytier-core/src/peers/conn/peer_conn_ping.rs	2026-12-21 22:19:37.054572895 +0800
+@@ -373,10 +373,14 @@
+         assert!(
+             timeout(Duration::from_millis(10), async {
+                 loop {
+-                    sender
+-                        .send(ZCPacket::new_with_payload(b"queued business"))
+-                        .await
+-                        .unwrap();
++                    // new_with_payload leaves the peer manager header
++                    // uninitialised. A filler packet can therefore read back
++                    // as PacketType::Ping, and the drainer below would take it
++                    // for the probe ping, drop the stream and close the tunnel
++                    // before the real ping is sent. Fill a real Data header.
++                    let mut packet = ZCPacket::new_with_payload(b"queued business");
++                    packet.fill_peer_manager_hdr(1, 2, PacketType::Data as u8);
++                    sender.send(packet).await.unwrap();
+                 }
+             })
+             .await
