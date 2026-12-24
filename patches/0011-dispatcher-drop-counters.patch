@@ -1,0 +1,152 @@
+diff -ruN a/easytier/src/instance/shared_virtual_nic/dispatcher.rs b/easytier/src/instance/shared_virtual_nic/dispatcher.rs
+--- a/easytier/src/instance/shared_virtual_nic/dispatcher.rs	2026-12-24 20:06:41.590064185 +0800
++++ b/easytier/src/instance/shared_virtual_nic/dispatcher.rs	2026-12-24 20:08:10.994452683 +0800
+@@ -44,6 +44,51 @@
+ const DISPATCHER_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(1);
+ const DISPATCHER_TUN_WRITE_TIMEOUT: Duration = Duration::from_secs(1);
+ 
++/// Counters for packets dropped inside the shared virtual NIC dispatcher.
++/// Previously these drops only emitted trace logs, invisible at the production
++/// log level, so a stalled dispatcher could lose handshake packets silently.
++#[derive(Default)]
++struct SharedVirtualNicDropCounter {
++    total: u64,
++    member_ring_full: u64,
++    member_closed: u64,
++    reserve_reply_failed: u64,
++    other: u64,
++    last_log: Option<Instant>,
++}
++
++impl SharedVirtualNicDropCounter {
++    fn note(&mut self, reason: &'static str) {
++        {
++            let slot = match reason {
++                "member_ring_full" => &mut self.member_ring_full,
++                "member_closed" => &mut self.member_closed,
++                "reserve_reply_failed" => &mut self.reserve_reply_failed,
++                _ => &mut self.other,
++            };
++            *slot = slot.saturating_add(1);
++        }
++        self.total = self.total.saturating_add(1);
++        let now = Instant::now();
++        let should_log = match self.last_log {
++            Some(last) => now.duration_since(last) >= Duration::from_secs(5),
++            None => true,
++        };
++        if should_log {
++            self.last_log = Some(now);
++            tracing::warn!(
++                reason = reason,
++                total = self.total,
++                member_ring_full = self.member_ring_full,
++                member_closed = self.member_closed,
++                reserve_reply_failed = self.reserve_reply_failed,
++                other = self.other,
++                "shared virtual nic dropped packet"
++            );
++        }
++    }
++}
++
+ #[cfg(any(mobile, all(test, unix)))]
+ struct SharedVirtualNicMobileTunUpdate {
+     tun_fd: std::os::fd::RawFd,
+@@ -822,6 +867,7 @@
+     source_table: SharedVirtualNicSourceTable,
+     // Mobile VPNs can supply synthetic sources, unlike desktop subnet forwarding.
+     translate_unknown_sources: bool,
++    drops: SharedVirtualNicDropCounter,
+ }
+ 
+ impl SharedVirtualNicDispatcherState {
+@@ -934,15 +980,16 @@
+     ) -> Option<ZCPacket> {
+         // A local socket can receive before it ever sends. Reserve its reverse
+         // tuple before delivering the packet, so later translations cannot take it.
+-        if let Some(key) = SharedVirtualNicFlowKey::from_packet(&packet)
+-            && self
++        if let Some(key) = SharedVirtualNicFlowKey::from_packet(&packet) {
++            let owns_dst = self
+                 .source_table
+                 .member_sources
+                 .get(&member_id)
+-                .is_some_and(|sources| sources.owns_source(key.dst))
+-            && !self.nat_table.reserve_reply(member_id, key)
+-        {
+-            return None;
++                .is_some_and(|sources| sources.owns_source(key.dst));
++            if owns_dst && !self.nat_table.reserve_reply(member_id, key) {
++                self.drops.note("reserve_reply_failed");
++                return None;
++            }
+         }
+         self.nat_table.translate_reply(member_id, &mut packet);
+         Some(packet)
+@@ -999,10 +1046,14 @@
+                     false,
+                 );
+             }
+-            SourceOwner::Inactive => return false,
++            SourceOwner::Inactive => {
++                self.drops.note("no_owner");
++                return false;
++            }
+             SourceOwner::None => {}
+         }
+ 
++        self.drops.note("no_owner");
+         false
+     }
+ 
+@@ -1013,13 +1064,22 @@
+         mut packet: ZCPacket,
+         translate_source: bool,
+     ) -> bool {
+-        let Some(entry) = self.members.get_mut(&member_id) else {
++        if !self.members.contains_key(&member_id) {
++            self.drops.note("no_member");
+             return false;
+-        };
++        }
++        let entry = self
++            .members
++            .get_mut(&member_id)
++            .expect("member must still exist");
+         // Check queue capacity before allocating a flow, and never await a slow member.
+         match Pin::new(&mut entry.sink).poll_ready(&mut Context::from_waker(noop_waker_ref())) {
+-            Poll::Pending => return false,
++            Poll::Pending => {
++                self.drops.note("member_ring_full");
++                return false;
++            }
+             Poll::Ready(Err(_)) => {
++                self.drops.note("member_closed");
+                 self.close_member(member_id);
+                 return false;
+             }
+@@ -1035,6 +1095,7 @@
+             return self.send_to_member(member_id, packet);
+         }
+         let Some(key) = key else {
++            self.drops.note("no_flow_key");
+             return false;
+         };
+         let translated_src = if translate_source {
+@@ -1049,6 +1110,7 @@
+             .nat_table
+             .prepare_packet(member_id, source_owner, key, &mut packet, translated_src)
+         {
++            self.drops.note("nat_table_failed");
+             return false;
+         }
+         self.send_to_member(member_id, packet)
+@@ -1062,6 +1124,7 @@
+         {
+             self.close_member(member_id);
+             tracing::trace!(?err, "shared member tunnel write failed");
++            self.drops.note("send_failed");
+             return false;
+         }
+         true
