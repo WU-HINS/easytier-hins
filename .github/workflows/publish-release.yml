@@ -39,6 +39,7 @@ jobs:
       - name: Publish release asset
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
           RUN_ID: ${{ inputs.run_id }}
           TAG: ${{ inputs.tag }}
           TITLE: ${{ inputs.title }}
