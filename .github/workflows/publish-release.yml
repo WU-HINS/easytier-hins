@@ -1,0 +1,50 @@
+name: publish-release
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Build run id to fetch the artifact from
+        required: true
+      tag:
+        description: Release tag
+        required: true
+      title:
+        description: Release title
+        required: false
+        default: EasyTier v2.7.2 hins
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Download build artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: easytier-core-hins
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: dist
+
+      - name: Show artifact
+        run: |
+          set -euo pipefail
+          ls -la dist
+          sha256sum dist/* || true
+
+      - name: Publish release asset
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_ID: ${{ inputs.run_id }}
+          TAG: ${{ inputs.tag }}
+          TITLE: ${{ inputs.title }}
+        run: |
+          set -euo pipefail
+          gh release view "$TAG" >/dev/null 2>&1 || \
+            gh release create "$TAG" --title "$TITLE" \
+              --notes "EasyTier v2.7.2 @ 2d5d1c9e + easytier-hins patches; build run ${RUN_ID}"
+          gh release upload "$TAG" dist/* --clobber
