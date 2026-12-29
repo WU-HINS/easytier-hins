@@ -1,6 +1,8 @@
+diff --git a/easytier-core/src/peers/conn/peer_conn.rs b/easytier-core/src/peers/conn/peer_conn.rs
+index 6461320..25c4bf6 100644
 --- a/easytier-core/src/peers/conn/peer_conn.rs
 +++ b/easytier-core/src/peers/conn/peer_conn.rs
-@@ -307,6 +307,7 @@
+@@ -397,6 +397,7 @@ pub struct PeerConn {
      pub(super) fast_ping: Arc<AtomicBool>,
      throughput: Arc<Throughput>,
      loss_rate_stats: Arc<AtomicU32>,
@@ -8,7 +10,7 @@
      liveness: PeerConnLiveness,
      fec: Option<Arc<PeerConnFec>>,
  
-@@ -419,6 +420,7 @@
+@@ -511,6 +512,7 @@ impl PeerConn {
              fast_ping: Arc::new(AtomicBool::new(false)),
              throughput,
              loss_rate_stats: Arc::new(AtomicU32::new(0)),
@@ -16,12 +18,10 @@
              liveness,
              fec,
  
-@@ -1485,11 +1487,27 @@
-             result
-         };
-         if let Err(error) = result {
--            if !matches!(error, TunnelError::BufferFull) {
-+            if matches!(error, TunnelError::BufferFull) {
+@@ -1824,11 +1826,26 @@ impl PeerConn {
+                 if let Some(counter) = &self.send_queue_full {
+                     counter.inc();
+                 }
 +                // BufferFull 被排除在 notify_close 之外，队列长期溢出时连接不会
 +                // 自愈，proxy 侧会永久丢包（现象：peer 面板全绿、数据面全黑）。
 +                // 连续溢出超过阈值即主动关闭连接，交给上层重连。
@@ -36,7 +36,7 @@
 +                    );
 +                    self.close_event_notifier.notify_close();
 +                }
-+            } else {
+             } else {
                  self.close_event_notifier.notify_close();
              }
              return Err(error.into());

@@ -1,10 +1,12 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index 9b6ba63..aedaa35 100644
 --- a/Cargo.lock
 +++ b/Cargo.lock
-@@ -5157,7 +5157,6 @@
+@@ -5300,7 +5300,6 @@ dependencies = [
  [[package]]
  name = "kcp-sys"
  version = "0.1.0"
--source = "git+https://github.com/EasyTier/kcp-sys?rev=268533568d734ae89dc89603078da3ca522effe1#268533568d734ae89dc89603078da3ca522effe1"
+-source = "git+https://github.com/EasyTier/kcp-sys?rev=a83d0952c4b0e9ebf64264f1ea50342141dd71ce#a83d0952c4b0e9ebf64264f1ea50342141dd71ce"
  dependencies = [
   "anyhow",
   "auto_impl",

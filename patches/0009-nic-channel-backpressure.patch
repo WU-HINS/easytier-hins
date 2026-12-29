@@ -1,7 +1,8 @@
-diff -ruN a/easytier-core/src/gateway/proxy/tcp_proxy_service.rs b/easytier-core/src/gateway/proxy/tcp_proxy_service.rs
---- a/easytier-core/src/gateway/proxy/tcp_proxy_service.rs	2026-12-21 21:02:17.562248013 +0800
-+++ b/easytier-core/src/gateway/proxy/tcp_proxy_service.rs	2026-12-21 21:02:17.562248013 +0800
-@@ -479,10 +479,16 @@
+diff --git a/easytier-core/src/gateway/proxy/tcp_proxy_service.rs b/easytier-core/src/gateway/proxy/tcp_proxy_service.rs
+index c7b2bbd..1e9cf4a 100644
+--- a/easytier-core/src/gateway/proxy/tcp_proxy_service.rs
++++ b/easytier-core/src/gateway/proxy/tcp_proxy_service.rs
+@@ -500,10 +500,16 @@ impl<R: TcpProxyRuntime + 'static, F: VirtualTcpListenerFactory, C: TcpProxyDest
          } else if let Err(err) = self
              .peer_manager
              .get_nic_channel()
@@ -21,10 +22,11 @@ diff -ruN a/easytier-core/src/gateway/proxy/tcp_proxy_service.rs b/easytier-core
          }
  
          None
-diff -ruN a/easytier-core/src/host/packet.rs b/easytier-core/src/host/packet.rs
---- a/easytier-core/src/host/packet.rs	2026-12-21 21:02:17.562248013 +0800
-+++ b/easytier-core/src/host/packet.rs	2026-12-21 21:02:17.562248013 +0800
-@@ -41,8 +41,12 @@
+diff --git a/easytier-core/src/host/packet.rs b/easytier-core/src/host/packet.rs
+index a4e3efa..84c76eb 100644
+--- a/easytier-core/src/host/packet.rs
++++ b/easytier-core/src/host/packet.rs
+@@ -41,8 +41,12 @@ impl HostPacketReceiver {
      }
  }
  
@@ -33,7 +35,7 @@ diff -ruN a/easytier-core/src/host/packet.rs b/easytier-core/src/host/packet.rs
 +// writer turns into a full ring for every producer. Size it so a hiccup is
 +// absorbed instead of propagating into the peer packet router.
  pub(crate) fn host_packet_channel() -> (HostPacketSender, HostPacketReceiver) {
--    let (sender, receiver) = mpsc::channel(128);
+-    let (sender, receiver) = mpsc::channel(256);
 +    let (sender, receiver) = mpsc::channel(4096);
      (sender, HostPacketReceiver::new(receiver))
  }

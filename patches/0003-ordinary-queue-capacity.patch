@@ -1,90 +1,60 @@
---- a/easytier-core/src/tunnel/mpsc.rs
-+++ b/easytier-core/src/tunnel/mpsc.rs
-@@ -19,6 +19,9 @@
-     })
- }
- 
-+/// Ordinary (data) queue depth for a tunnel. Heartbeat keeps its own small queue.
-+pub(crate) const ORDINARY_QUEUE_CAPACITY: usize = 1024;
-+
- #[derive(Clone)]
- pub struct MpscTunnelSender {
-     sender: Sender<ZCPacket>,
-@@ -68,7 +71,11 @@
- 
- impl MpscTunnelReceiver {
-     pub(crate) fn channel(connection: bool) -> (MpscTunnelSender, Self) {
--        let (sender, receiver) = channel(32);
-+        // 32 entries 只能吸收约 26 ms 的突发（按 1.6 MB/s、1352B 包估算），
-+        // 实际流量下队列长期打满，proxy 路径 try_send 每次溢出都静默丢包，
-+        // 且 BufferFull 被排除在 notify_close 之外，永远不重建。
-+        // 提高深度让瞬时拥塞被吸收，而不是立刻转成丢包。
-+        let (sender, receiver) = channel(ORDINARY_QUEUE_CAPACITY);
-         let (heartbeat_tx, heartbeat_rx) = if connection {
-             let (tx, rx) = channel(8);
-             (Some(tx), Some(rx))
+diff --git a/easytier-core/src/peers/conn/peer_conn.rs b/easytier-core/src/peers/conn/peer_conn.rs
+index 3bb94f2..6461320 100644
 --- a/easytier-core/src/peers/conn/peer_conn.rs
 +++ b/easytier-core/src/peers/conn/peer_conn.rs
-@@ -1663,8 +1663,16 @@
+@@ -57,7 +57,7 @@ use crate::{
+     tunnel::{
+         Tunnel, TunnelError, ZCPacketStream,
+         filter::{StatsRecorderTunnelFilter, TunnelFilter, TunnelFilterChain, TunnelWithFilter},
+-        mpsc::{MpscTunnel, MpscTunnelSender, is_heartbeat},
++        mpsc::{MpscTunnel, MpscTunnelSender, ORDINARY_QUEUE_CAPACITY, is_heartbeat},
+         stats::{Throughput, WindowLatency},
+     },
+ };
+@@ -2237,7 +2237,8 @@ mod tests {
              };
              // Pre-fill without yielding to the writer, then exercise the
              // connection's admission policy with its ordinary queue full.
 -            for _ in 0..32 {
--                conn.sink.try_send(packet(PacketType::Data)).unwrap();
-+            // 队列深度可配置（见 ORDINARY_QUEUE_CAPACITY），这里按实际容量填满，
-+            // 不要写死 32。
-+            let mut filled = 0usize;
-+            loop {
-+                match conn.sink.try_send(packet(PacketType::Data)) {
-+                    Ok(()) => filled += 1,
-+                    Err(TunnelError::BufferFull) => break,
-+                    Err(e) => panic!("unexpected send error: {e:?}"),
-+                }
-+                assert!(filled < 1_000_000, "ordinary queue never became full");
++            // 填满 base 槽位即可；多塞一个会占用 shared network slot。
++            for _ in 0..ORDINARY_QUEUE_CAPACITY {
+                 conn.sink.try_send(packet(PacketType::Data)).unwrap();
              }
-             let session = Arc::new(PeerSession::new(
-                 2,
+             assert_eq!(network_slots.available_permits(), 1);
+diff --git a/easytier-core/src/tunnel/mpsc.rs b/easytier-core/src/tunnel/mpsc.rs
+index 9be85d9..ad56cb7 100644
 --- a/easytier-core/src/tunnel/mpsc.rs
 +++ b/easytier-core/src/tunnel/mpsc.rs
-@@ -397,16 +397,22 @@
+@@ -24,7 +24,12 @@ use crate::{
+     tunnel::{Tunnel, TunnelError, ZCPacketSink, ZCPacketStream},
+ };
+ 
+-const ORDINARY_QUEUE_CAPACITY: usize = 32;
++/// Ordinary (data) queue depth for a tunnel. Heartbeat keeps its own small queue.
++///
++/// 32 entries only absorb ~26 ms of burst at 1.6 MB/s / 1352 B packets; under
++/// real traffic the queue stays full and proxy try_send silently drops. Raise
++/// it so short congestion is absorbed instead of turning into packet loss.
++pub(crate) const ORDINARY_QUEUE_CAPACITY: usize = 1024;
+ pub(crate) const NETWORK_QUEUE_SLOTS: usize = 480;
+ 
+ #[cfg(feature = "test-utils")]
+@@ -679,7 +684,8 @@ mod tests {
      #[tokio::test]
      async fn ordinary_batches_remain_fifo_and_control_capacity_is_independent() {
          let (sender, mut receiver) = MpscTunnelReceiver::channel(true);
 -        for batch in 0u32..32 {
--            sender
--                .try_send(ZCPacket::batch(
--                    (0u32..207)
--                        .map(|piece| {
--                            rpc_fragment(&[batch.to_le_bytes(), piece.to_le_bytes()].concat())
--                        })
--                        .collect(),
--                ))
--                .unwrap();
 +        // 队列深度由 ORDINARY_QUEUE_CAPACITY 决定，这里按实际容量填满，不要写死。
-+        let mut sent = 0u32;
-+        loop {
-+            let batch = ZCPacket::batch(
-+                (0u32..207)
-+                    .map(|piece| {
-+                        rpc_fragment(&[sent.to_le_bytes(), piece.to_le_bytes()].concat())
-+                    })
-+                    .collect(),
-+            );
-+            match sender.try_send(batch) {
-+                Ok(()) => sent += 1,
-+                Err(TunnelError::BufferFull) => break,
-+                Err(e) => panic!("unexpected send error: {e:?}"),
-+            }
-+            assert!(sent < 1_000_000, "ordinary queue never became full");
-         }
-         assert!(matches!(
-             sender.try_send(rpc_fragment(b"full")),
-@@ -416,7 +422,7 @@
++        for batch in 0u32..ORDINARY_QUEUE_CAPACITY as u32 {
+             sender
+                 .try_send(ZCPacket::batch(
+                     (0u32..207)
+@@ -698,7 +704,7 @@ mod tests {
          pong.fill_peer_manager_hdr(1, 2, PacketType::Pong as u8);
          sender.try_send(pong.clone()).unwrap();
          assert_eq!(receiver.recv().await.unwrap().payload(), b"pong");
 -        for batch in 0u32..32 {
-+        for batch in 0..sent {
++        for batch in 0u32..ORDINARY_QUEUE_CAPACITY as u32 {
              for piece in 0u32..207 {
                  assert_eq!(
                      receiver.recv().await.unwrap().payload(),

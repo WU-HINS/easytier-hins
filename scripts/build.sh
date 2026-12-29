@@ -3,7 +3,7 @@
 # 要求：>= 8 GB 内存，rustup，git
 set -euo pipefail
 
-VERSION="${VERSION:-v2.7.1}"
+VERSION="${VERSION:-v2.7.2}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SRC="${SRC:-$ROOT/EasyTier}"
 OUT="${OUT:-$ROOT/dist}"

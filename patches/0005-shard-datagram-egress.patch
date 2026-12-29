@@ -1,6 +1,8 @@
+diff --git a/easytier-core/src/gateway/proxy/wrapped_transport.rs b/easytier-core/src/gateway/proxy/wrapped_transport.rs
+index 5128052..254fbeb 100644
 --- a/easytier-core/src/gateway/proxy/wrapped_transport.rs
 +++ b/easytier-core/src/gateway/proxy/wrapped_transport.rs
-@@ -184,6 +184,15 @@
+@@ -186,6 +186,15 @@ pub(crate) struct WrappedTransportProxyModule {
  
  impl WrappedTransportProxyModule {
      const DATAGRAM_QUEUE_CAPACITY: usize = 1024;
@@ -16,13 +18,13 @@
  
      #[allow(clippy::too_many_arguments)]
      pub(crate) fn new<H>(
-@@ -243,22 +252,49 @@
+@@ -245,27 +254,53 @@ impl WrappedTransportProxyModule {
          &self,
          state: &mut WrappedTransportProxyState,
      ) -> tokio::sync::mpsc::Sender<WrappedTransportDatagram> {
 +        // 分片发送：每个分片一个独立任务与独立队列。
-+        // 之前所有对端共用一个任务，任一高延迟对端（如 Symmetric NAT）的
-+        // send_msg_for_proxy 会把其余对端的包全部堵在身后（队头阻塞）。
++        // 之前所有对端共用一个任务，任一高延迟对端的 send_msg_for_proxy 会
++        // 把其余对端的包全部堵在身后（队头阻塞）。
 +        let mut shards = Vec::with_capacity(Self::DATAGRAM_SHARDS);
 +        for _ in 0..Self::DATAGRAM_SHARDS {
 +            let (tx, mut rx) = tokio::sync::mpsc::channel::<WrappedTransportDatagram>(
@@ -35,7 +37,12 @@
 +                    let transport = datagram.transport;
 +                    let role = datagram.role;
 +                    let packet = datagram.into_packet(peer_manager.my_peer_id());
-+                    if let Err(error) = peer_manager.send_msg_for_proxy(packet, peer_id).await {
++                    // A full peer send queue drops the datagram and is counted by
++                    // `peer_send_queue_full`; a congested peer would otherwise log
++                    // one line per datagram.
++                    if let Err(error) = peer_manager.send_msg_for_proxy(packet, peer_id).await
++                        && !matches!(error, Error::Tunnel(TunnelError::BufferFull))
++                    {
 +                        tracing::error!(
 +                            ?error,
 +                            ?transport,
@@ -60,14 +67,19 @@
 -                let transport = datagram.transport;
 -                let role = datagram.role;
 -                let packet = datagram.into_packet(peer_manager.my_peer_id());
--                if let Err(error) = peer_manager.send_msg_for_proxy(packet, peer_id).await {
+-                // A full peer send queue drops the datagram and is counted by
+-                // `peer_send_queue_full`; a congested peer would otherwise log
+-                // one line per datagram.
+-                if let Err(error) = peer_manager.send_msg_for_proxy(packet, peer_id).await
+-                    && !matches!(error, Error::Tunnel(TunnelError::BufferFull))
+-                {
 -                    tracing::error!(
-+                let shard = Self::datagram_shard_index(peer_id);
-+                if let Err(error) = shards[shard].try_send(datagram) {
-+                    tracing::warn!(
-                         ?error,
+-                        ?error,
 -                        ?transport,
 -                        ?role,
++                let shard = Self::datagram_shard_index(peer_id);
++                if shards[shard].try_send(datagram).is_err() {
++                    tracing::warn!(
                          peer_id,
 -                        "failed to send wrapped transport packet"
 +                        shard,
@@ -75,11 +87,10 @@
                      );
                  }
              }
-@@ -442,6 +478,29 @@
+@@ -449,6 +484,29 @@ impl WrappedTransportProxyModule {
  
  #[cfg(test)]
  mod tests {
-+
 +    #[test]
 +    fn datagram_shard_routes_peer_stably_and_spreads() {
 +        // 同一 peer 必须始终落到同一分片（保证有序）。
@@ -102,6 +113,7 @@
 +            buckets
 +        );
 +    }
++
      use std::sync::{
          Arc, Mutex,
          atomic::{AtomicUsize, Ordering},

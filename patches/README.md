@@ -1,5 +1,7 @@
 # 补丁清单
 
+> 基线：EasyTier `v2.7.2` @ `2d5d1c9e`。2026-12-29 全部补丁已按 2.7.2 源码重新适配（0003/0004/0005/0008/0009 有上下文变化）。
+
 | 文件 | 状态 | 说明 |
 |---|---|---|
 | `rejected/0001-tcp-proxy-connect-timeout.patch` | ❌ 撤销 | `connector.connect` 内部本就有 `timeout(10s)`，前提错误 |
